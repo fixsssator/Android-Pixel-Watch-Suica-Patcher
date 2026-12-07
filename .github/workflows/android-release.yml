@@ -23,18 +23,16 @@ jobs:
         uses: actions/setup-java@v4
         with:
           java-version: '17'
-          distribution: 'temurin'
+          distribution: temurin
           cache: gradle
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build Release APK
-        run: ./gradlew --no-daemon assembleRelease
+      - name: Build release APK
+        run: ./gradlew --no-daemon clean assembleRelease
 
-      # Sign and publish only for version tags. Branch builds remain unsigned.
-      - name: Sign Android Release
-        if: startsWith(github.ref, 'refs/tags/')
+      - name: Sign Android release
         uses: ilharp/sign-android-release@v1
         id: sign_app
         with:
@@ -45,24 +43,24 @@ jobs:
           keyPassword: ${{ secrets.KEY_PASSWORD }}
           buildToolsVersion: 34.0.0
 
-      - name: Rename Signed APK
-        if: startsWith(github.ref, 'refs/tags/')
-        run: mv "${{ steps.sign_app.outputs.signedFile }}" "app/build/outputs/apk/release/PWS_Patcher_${{ github.ref_name }}.apk"
+      - name: Rename signed APK
+        run: |
+          mkdir -p dist
+          cp "${{ steps.sign_app.outputs.signedFile }}" "dist/Pixel-Watch-Suica-Enabler-v1.1.0.apk"
 
-      - name: Upload unsigned build artifact
-        if: "!startsWith(github.ref, 'refs/tags/')"
+      - name: Upload signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: PWS_Patcher-unsigned-${{ github.sha }}
-          path: app/build/outputs/apk/release/*.apk
+          name: Pixel-Watch-Suica-Enabler-v1.1.0-signed
+          path: dist/Pixel-Watch-Suica-Enabler-v1.1.0.apk
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
 
-      - name: Create Release
+      - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v1
         with:
-          files: "app/build/outputs/apk/release/PWS_Patcher_${{ github.ref_name }}.apk"
+          files: dist/Pixel-Watch-Suica-Enabler-v1.1.0.apk
           generate_release_notes: true
           draft: false
           prerelease: false
