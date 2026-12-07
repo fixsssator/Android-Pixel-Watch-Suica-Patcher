@@ -1,21 +1,20 @@
 name: Android Build & Release
 
-# 觸發條件：
-# 1. 當推送到 main 分支時 (可選，測試用)
-# 2. 當推送 tag (例如 v1.0, v2.0) 時 -> 自動發布 Release
-# 3. 手動觸發 (workflow_dispatch)
 on:
   push:
+    branches:
+      - main
+      - fix/android18-api-compatibility
     tags:
       - 'v*'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -30,37 +29,39 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      # 編譯 Release 版本的 APK
-      - name: Build with Gradle
-        run: ./gradlew assembleRelease
+      - name: Build Release APK
+        run: ./gradlew --no-daemon assembleRelease
 
-      # 簽名 APK (使用你設定的 Secrets)
+      # Sign and publish only for version tags. Branch builds remain unsigned.
       - name: Sign Android Release
+        if: startsWith(github.ref, 'refs/tags/')
         uses: ilharp/sign-android-release@v1
         id: sign_app
         with:
-          # 參數名稱修改如下：
-          releaseDir: app/build/outputs/apk/release  # 從 releaseDirectory 改為 releaseDir
-          signingKey: ${{ secrets.SIGNING_KEY }}     # 從 signingKeyBase64 改為 signingKey
-          keyAlias: ${{ secrets.ALIAS }}             # 從 alias 改為 keyAlias
+          releaseDir: app/build/outputs/apk/release
+          signingKey: ${{ secrets.SIGNING_KEY }}
+          keyAlias: ${{ secrets.ALIAS }}
           keyStorePassword: ${{ secrets.KEY_STORE_PASSWORD }}
           keyPassword: ${{ secrets.KEY_PASSWORD }}
           buildToolsVersion: 34.0.0
 
-      # 自動發布到 GitHub Releases
-     # 2. 【修改】改名時加上 Tag 版本號
       - name: Rename Signed APK
-        run: |
-          # github.ref_name 代表你的 Tag (例如 v1.0.0)
-          # 結果會變成: PWS_Patcher_v1.0.0.apk
-          mv "${{ steps.sign_app.outputs.signedFile }}" "app/build/outputs/apk/release/PWS_Patcher_${{ github.ref_name }}.apk"
-
-      # 3. 【修改】上傳對應檔名的 APK
-      - name: Create Release
-        uses: softprops/action-gh-release@v1
         if: startsWith(github.ref, 'refs/tags/')
+        run: mv "${{ steps.sign_app.outputs.signedFile }}" "app/build/outputs/apk/release/PWS_Patcher_${{ github.ref_name }}.apk"
+
+      - name: Upload unsigned build artifact
+        if: "!startsWith(github.ref, 'refs/tags/')"
+        uses: actions/upload-artifact@v4
         with:
-          # 這裡也要用變數去抓剛剛改好名字的檔案
+          name: PWS_Patcher-unsigned-${{ github.sha }}
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Create Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v1
+        with:
           files: "app/build/outputs/apk/release/PWS_Patcher_${{ github.ref_name }}.apk"
           generate_release_notes: true
           draft: false
