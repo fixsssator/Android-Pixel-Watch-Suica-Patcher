@@ -105,13 +105,23 @@ class MainHook : IXposedHookLoadPackage {
         packageName: String,
         callback: XC_MethodHook
     ) {
-        hookSafely("${clazz.simpleName}.$methodName", packageName) {
+        try {
             val hooked = XposedBridge.hookAllMethods(clazz, methodName, callback)
             if (hooked.isEmpty()) {
                 XposedBridge.log(
                     "PW_SUICA_PATCHER: no matching method: ${clazz.name}.$methodName in $packageName"
                 )
+            } else {
+                XposedBridge.log(
+                    "PW_SUICA_PATCHER: hook installed: ${clazz.name}.$methodName " +
+                        "(${hooked.size} overload(s)) in $packageName"
+                )
             }
+        } catch (t: Throwable) {
+            XposedBridge.log(
+                "PW_SUICA_PATCHER: hook unavailable: ${clazz.name}.$methodName in $packageName " +
+                    "(${t.javaClass.simpleName})"
+            )
         }
     }
 
