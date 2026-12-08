@@ -7,25 +7,39 @@ import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage
 
+/**
+ * Minimal GMS-only carrier spoof for Suica provisioning.
+ *
+ * Deliberately avoids system_server, Phone, GSF, ICCID/serial-number APIs,
+ * and GMS isolated/unstable processes to reduce collateral effects on
+ * Play Integrity and unrelated Google services.
+ */
 class MainHook : IXposedHookLoadPackage {
 
-    private val customIccid = "8981012345678901230"
-    private val customMccMnc = "44010"
+    private val customMcc = "440"
+    private val customMnc = "10"
+    private val customMccMnc = customMcc + customMnc
     private val customOperatorName = "NTT DOCOMO"
+    private val customCountryIso = "jp"
 
-    // Keep the allowlist explicit; avoid matching unrelated packages by substring.
-    private val targetPackages = setOf(
-        "android",
-        "com.android.phone",
-        "com.google.android.gms",
-        "com.google.android.gsf"
-    )
+    private val gmsPackage = "com.google.android.gms"
+    private val gmsMainProcess = "com.google.android.gms"
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
-        if (lpparam.packageName !in targetPackages) return
+        if (lpparam.packageName != gmsPackage) return
+
+        // Do not inject into .unstable, :snet, .persistent, or other GMS
+        // processes. In particular, leave isolated integrity/attestation
+        // processes untouched.
+        if (lpparam.processName != gmsMainProcess) {
+            XposedBridge.log(
+                "PW_SUICA_PATCHER: skipped GMS process=${lpparam.processName}"
+            )
+            return
+        }
 
         XposedBridge.log(
-            "PW_SUICA_PATCHER: processing package=${lpparam.packageName}, process=${lpparam.processName}"
+            "PW_SUICA_PATCHER: applying minimal carrier hooks in ${lpparam.processName}"
         )
         hookTelephonyInfo(lpparam)
     }
@@ -34,67 +48,42 @@ class MainHook : IXposedHookLoadPackage {
         val classLoader = lpparam.classLoader
 
         val telephonyManagerClass = findClassSafely(
-            "android.telephony.TelephonyManager", classLoader, lpparam.packageName
+            "android.telephony.TelephonyManager", classLoader
         )
         if (telephonyManagerClass != null) {
-            hookAllSafely(telephonyManagerClass, "getSimOperator", lpparam.packageName,
+            hookAllSafely(telephonyManagerClass, "getSimOperator",
                 XC_MethodReplacement.returnConstant(customMccMnc))
-            hookAllSafely(telephonyManagerClass, "getNetworkOperator", lpparam.packageName,
+            hookAllSafely(telephonyManagerClass, "getNetworkOperator",
                 XC_MethodReplacement.returnConstant(customMccMnc))
-            hookAllSafely(telephonyManagerClass, "getSimOperatorName", lpparam.packageName,
+            hookAllSafely(telephonyManagerClass, "getSimOperatorName",
                 XC_MethodReplacement.returnConstant(customOperatorName))
-            hookAllSafely(telephonyManagerClass, "getSimSerialNumber", lpparam.packageName,
-                XC_MethodReplacement.returnConstant(customIccid))
-            hookAllSafely(telephonyManagerClass, "getIccId", lpparam.packageName,
-                XC_MethodReplacement.returnConstant(customIccid))
+            hookAllSafely(telephonyManagerClass, "getSimCountryIso",
+                XC_MethodReplacement.returnConstant(customCountryIso))
+            hookAllSafely(telephonyManagerClass, "getNetworkCountryIso",
+                XC_MethodReplacement.returnConstant(customCountryIso))
         }
 
         val subscriptionInfoClass = findClassSafely(
-            "android.telephony.SubscriptionInfo", classLoader, lpparam.packageName
+            "android.telephony.SubscriptionInfo", classLoader
         )
         if (subscriptionInfoClass != null) {
-            hookSafely("SubscriptionInfo.getMccString", lpparam.packageName) {
-                XposedHelpers.findAndHookMethod(
-                    subscriptionInfoClass, "getMccString",
-                    object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
-                            param.result = customMccMnc.substring(0, 3)
-                        }
-                    }
-                )
-            }
-            hookSafely("SubscriptionInfo.getMncString", lpparam.packageName) {
-                XposedHelpers.findAndHookMethod(
-                    subscriptionInfoClass, "getMncString",
-                    object : XC_MethodHook() {
-                        override fun beforeHookedMethod(param: MethodHookParam) {
-                            param.result = customMccMnc.substring(3)
-                        }
-                    }
-                )
-            }
-            hookAllSafely(subscriptionInfoClass, "getIccId", lpparam.packageName,
-                XC_MethodReplacement.returnConstant(customIccid))
-        }
-
-        val uiccCardInfoClass = findClassSafely(
-            "android.telephony.UiccCardInfo", classLoader, lpparam.packageName
-        )
-        if (uiccCardInfoClass != null) {
-            hookAllSafely(uiccCardInfoClass, "getIccId", lpparam.packageName,
-                XC_MethodReplacement.returnConstant(customIccid))
+            hookAllSafely(subscriptionInfoClass, "getMccString",
+                XC_MethodReplacement.returnConstant(customMcc))
+            hookAllSafely(subscriptionInfoClass, "getMncString",
+                XC_MethodReplacement.returnConstant(customMnc))
+            hookAllSafely(subscriptionInfoClass, "getCountryIso",
+                XC_MethodReplacement.returnConstant(customCountryIso))
         }
     }
 
     private fun findClassSafely(
         className: String,
-        classLoader: ClassLoader,
-        packageName: String
+        classLoader: ClassLoader
     ): Class<*>? = try {
         XposedHelpers.findClass(className, classLoader)
     } catch (t: Throwable) {
         XposedBridge.log(
-            "PW_SUICA_PATCHER: class unavailable: $className in $packageName (${t.javaClass.simpleName})"
+            "PW_SUICA_PATCHER: class unavailable: $className (${t.javaClass.simpleName})"
         )
         null
     }
@@ -102,40 +91,24 @@ class MainHook : IXposedHookLoadPackage {
     private fun hookAllSafely(
         clazz: Class<*>,
         methodName: String,
-        packageName: String,
         callback: XC_MethodHook
     ) {
         try {
             val hooked = XposedBridge.hookAllMethods(clazz, methodName, callback)
             if (hooked.isEmpty()) {
                 XposedBridge.log(
-                    "PW_SUICA_PATCHER: no matching method: ${clazz.name}.$methodName in $packageName"
+                    "PW_SUICA_PATCHER: no matching method: ${clazz.name}.$methodName"
                 )
             } else {
                 XposedBridge.log(
-                    "PW_SUICA_PATCHER: hook installed: ${clazz.name}.$methodName " +
-                        "(${hooked.size} overload(s)) in $packageName"
+                    "PW_SUICA_PATCHER: hooked ${clazz.name}.$methodName " +
+                        "(${hooked.size} overload(s))"
                 )
             }
         } catch (t: Throwable) {
             XposedBridge.log(
-                "PW_SUICA_PATCHER: hook unavailable: ${clazz.name}.$methodName in $packageName " +
+                "PW_SUICA_PATCHER: hook unavailable: ${clazz.name}.$methodName " +
                     "(${t.javaClass.simpleName})"
-            )
-        }
-    }
-
-    private inline fun hookSafely(
-        apiName: String,
-        packageName: String,
-        action: () -> Unit
-    ) {
-        try {
-            action()
-            XposedBridge.log("PW_SUICA_PATCHER: hook installed: $apiName in $packageName")
-        } catch (t: Throwable) {
-            XposedBridge.log(
-                "PW_SUICA_PATCHER: hook unavailable: $apiName in $packageName (${t.javaClass.simpleName})"
             )
         }
     }
