@@ -1,9 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Only GMS is needed. MainHook further restricts injection to its main process. -->
     <string-array name="xposed_scope">
-        <item>android</item>
-        <item>com.android.phone</item>
         <item>com.google.android.gms</item>
-        <item>com.google.android.gsf</item>
     </string-array>
 </resources>
