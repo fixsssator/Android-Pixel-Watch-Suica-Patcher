@@ -2,44 +2,49 @@ package com.justinlin099.PWSuicaPatcher
 
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XC_MethodReplacement
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage
 
 class MainHook : IXposedHookLoadPackage {
 
-    private val CUSTOM_ICCID = "8981012345678901230"
-    private val CUSTOM_MCC_MNC = "44010"
-    private val CUSTOM_OPERATOR_NAME = "NTT DOCOMO"
+    // Профиль подмены: "US" или "JP". Меняется одной строкой.
+    private val PROFILE = "US"
 
-    // system_server ("android") не нужен для Suica: приложения получают SIM-данные
-    // через binder из com.android.phone, а хуки в system_server ломают атрибуцию/Strong Integrity.
-    private val HOOK_SYSTEM_SERVER = false
+    private class Profile(
+        val mccMnc: String,
+        val country: String,
+        val operatorName: String,
+        val iccid: String
+    )
+
+    private val profile: Profile = when (PROFILE) {
+        "JP" -> Profile("44010", "jp", "NTT DOCOMO", "8981012345678901230")
+        else -> Profile("310260", "us", "T-Mobile", "89012604123456789012")
+    }
+
+    // gms и system_server НЕ трогаем: иначе Play Integrity падает до BASIC.
+    private val targetPackages = setOf(
+        "com.android.phone",
+        "com.google.android.gsf",
+        "com.google.android.apps.walletnfcrel",
+        "com.google.android.apps.wearables.maestro.companion"
+    )
+
+    private val logged = HashSet<String>()
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         val pkg = lpparam.packageName
+        if (!targetPackages.contains(pkg)) return
+
         val proc = lpparam.processName ?: pkg
-
-        val targetPackages = listOf(
-            "com.android.phone",
-            "com.google.android.gms",
-            "com.google.android.gsf"
-        )
-
-        val isTarget = targetPackages.contains(pkg) ||
-            (HOOK_SYSTEM_SERVER && pkg == "android")
-        if (!isTarget) return
-
-        // Не трогаем процессы, где работают DroidGuard / SafetyNet / Play Integrity.
-        // Любой хук в gms.unstable = BASIC вместо STRONG.
         if (isIntegrityProcess(proc)) {
             XposedBridge.log("PW_SUICA_PATCHER: Skipping integrity process: $proc")
             return
         }
 
-        XposedBridge.log("PW_SUICA_PATCHER: Applying SIM Spoofer to $pkg (process: $proc)")
-        hookTelephonyInfo(lpparam)
+        XposedBridge.log("PW_SUICA_PATCHER: profile=$PROFILE applying to $pkg (process: $proc)")
+        hookTelephonyInfo(lpparam, proc)
     }
 
     private fun isIntegrityProcess(proc: String): Boolean {
@@ -50,45 +55,52 @@ class MainHook : IXposedHookLoadPackage {
             p.contains("integrity")
     }
 
-    private fun hookTelephonyInfo(lpparam: XC_LoadPackage.LoadPackageParam) {
+    private fun hookConst(cls: Class<*>, method: String, value: Any, proc: String) {
+        XposedBridge.hookAllMethods(cls, method, object : XC_MethodHook() {
+            override fun beforeHookedMethod(param: MethodHookParam) {
+                param.result = value
+                val key = "${cls.simpleName}.$method@$proc"
+                val first = synchronized(logged) { logged.add(key) }
+                if (first) {
+                    XposedBridge.log("PW_SUICA_PATCHER: $key -> $value")
+                }
+            }
+        })
+    }
+
+    private fun hookTelephonyInfo(lpparam: XC_LoadPackage.LoadPackageParam, proc: String) {
         val classLoader = lpparam.classLoader
+        val p = profile
 
-        // Hook TelephonyManager
         try {
-            val telephonyManagerClass = XposedHelpers.findClass("android.telephony.TelephonyManager", classLoader)
-            XposedBridge.hookAllMethods(telephonyManagerClass, "getSimOperator", XC_MethodReplacement.returnConstant(CUSTOM_MCC_MNC))
-            XposedBridge.hookAllMethods(telephonyManagerClass, "getNetworkOperator", XC_MethodReplacement.returnConstant(CUSTOM_MCC_MNC))
-            XposedBridge.hookAllMethods(telephonyManagerClass, "getSimOperatorName", XC_MethodReplacement.returnConstant(CUSTOM_OPERATOR_NAME))
-            XposedBridge.hookAllMethods(telephonyManagerClass, "getSimSerialNumber", XC_MethodReplacement.returnConstant(CUSTOM_ICCID))
-            XposedBridge.hookAllMethods(telephonyManagerClass, "getIccId", XC_MethodReplacement.returnConstant(CUSTOM_ICCID))
+            val tm = XposedHelpers.findClass("android.telephony.TelephonyManager", classLoader)
+            hookConst(tm, "getSimOperator", p.mccMnc, proc)
+            hookConst(tm, "getNetworkOperator", p.mccMnc, proc)
+            hookConst(tm, "getSimOperatorName", p.operatorName, proc)
+            hookConst(tm, "getNetworkOperatorName", p.operatorName, proc)
+            hookConst(tm, "getSimCountryIso", p.country, proc)
+            hookConst(tm, "getNetworkCountryIso", p.country, proc)
+            hookConst(tm, "getSimSerialNumber", p.iccid, proc)
+            hookConst(tm, "getIccId", p.iccid, proc)
         } catch (e: Throwable) {
-            XposedBridge.log("PW_SUICA_PATCHER: Failed to hook TelephonyManager in ${lpparam.packageName}: $e")
+            XposedBridge.log("PW_SUICA_PATCHER: Failed to hook TelephonyManager in $proc: $e")
         }
 
-        // Hook SubscriptionInfo
         try {
-            val subscriptionInfoClass = XposedHelpers.findClass("android.telephony.SubscriptionInfo", classLoader)
-            XposedHelpers.findAndHookMethod(subscriptionInfoClass, "getMccString", object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    param.result = CUSTOM_MCC_MNC.substring(0, 3)
-                }
-            })
-            XposedHelpers.findAndHookMethod(subscriptionInfoClass, "getMncString", object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    param.result = CUSTOM_MCC_MNC.substring(3)
-                }
-            })
-            XposedBridge.hookAllMethods(subscriptionInfoClass, "getIccId", XC_MethodReplacement.returnConstant(CUSTOM_ICCID))
+            val si = XposedHelpers.findClass("android.telephony.SubscriptionInfo", classLoader)
+            hookConst(si, "getMccString", p.mccMnc.substring(0, 3), proc)
+            hookConst(si, "getMncString", p.mccMnc.substring(3), proc)
+            hookConst(si, "getCountryIso", p.country, proc)
+            hookConst(si, "getIccId", p.iccid, proc)
         } catch (e: Throwable) {
-            XposedBridge.log("PW_SUICA_PATCHER: Failed to hook SubscriptionInfo in ${lpparam.packageName}: $e")
+            XposedBridge.log("PW_SUICA_PATCHER: Failed to hook SubscriptionInfo in $proc: $e")
         }
-        
-        // Hook UiccCardInfo
+
         try {
-            val uiccCardInfoClass = XposedHelpers.findClass("android.telephony.UiccCardInfo", classLoader)
-            XposedBridge.hookAllMethods(uiccCardInfoClass, "getIccId", XC_MethodReplacement.returnConstant(CUSTOM_ICCID))
+            val uicc = XposedHelpers.findClass("android.telephony.UiccCardInfo", classLoader)
+            hookConst(uicc, "getIccId", p.iccid, proc)
         } catch (e: Throwable) {
-            XposedBridge.log("PW_SUICA_PATCHER: Could not hook UiccCardInfo in ${lpparam.packageName}: $e")
+            XposedBridge.log("PW_SUICA_PATCHER: Could not hook UiccCardInfo in $proc: $e")
         }
     }
 }
