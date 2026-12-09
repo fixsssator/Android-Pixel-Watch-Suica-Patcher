@@ -53,7 +53,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: PWS_Patcher-signed-${{ github.sha }}
-          path: app/build/outputs/apk/release/PWS_Patcher_${{ github.ref_name }}.apk
+          path: app/build/outputs/apk/release/PWS_Patcher_${{ github.sha }}.apk
           if-no-files-found: error
           retention-days: 14
 
