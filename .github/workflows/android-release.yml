@@ -33,9 +33,8 @@ jobs:
       - name: Build Release APK
         run: ./gradlew --no-daemon assembleRelease
 
-      # Sign and publish only for version tags. Branch builds remain unsigned.
+      # Sign every build using the repository Actions secrets.
       - name: Sign Android Release
-        if: startsWith(github.ref, 'refs/tags/')
         uses: ilharp/sign-android-release@v1
         id: sign_app
         with:
@@ -47,15 +46,14 @@ jobs:
           buildToolsVersion: 34.0.0
 
       - name: Rename Signed APK
-        if: startsWith(github.ref, 'refs/tags/')
         run: mv "${{ steps.sign_app.outputs.signedFile }}" "app/build/outputs/apk/release/PWS_Patcher_${{ github.ref_name }}.apk"
 
-      - name: Upload unsigned build artifact
+      - name: Upload signed build artifact
         if: "!startsWith(github.ref, 'refs/tags/')"
         uses: actions/upload-artifact@v4
         with:
-          name: PWS_Patcher-unsigned-${{ github.sha }}
-          path: app/build/outputs/apk/release/*.apk
+          name: PWS_Patcher-signed-${{ github.sha }}
+          path: app/build/outputs/apk/release/PWS_Patcher_${{ github.ref_name }}.apk
           if-no-files-found: error
           retention-days: 14
 
