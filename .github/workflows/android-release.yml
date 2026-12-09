@@ -46,7 +46,7 @@ jobs:
           buildToolsVersion: 34.0.0
 
       - name: Rename Signed APK
-        run: mv "${{ steps.sign_app.outputs.signedFile }}" "app/build/outputs/apk/release/PWS_Patcher_${{ github.ref_name }}.apk"
+        run: mv "${{ steps.sign_app.outputs.signedFile }}" "app/build/outputs/apk/release/PWS_Patcher_${{ github.sha }}.apk"
 
       - name: Upload signed build artifact
         if: "!startsWith(github.ref, 'refs/tags/')"
