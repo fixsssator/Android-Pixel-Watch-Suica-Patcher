@@ -9,7 +9,7 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage
 class MainHook : IXposedHookLoadPackage {
 
     // Профиль подмены: "US" или "JP". Меняется одной строкой.
-    private val PROFILE = "US"
+    private val PROFILE = "JP"
 
     private class Profile(
         val mccMnc: String,
